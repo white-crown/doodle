@@ -272,14 +272,30 @@
     if (logos) right = Math.min(right, logos.getBoundingClientRect().left);
     var aw = Math.max(200, right - 12 - left), ah = H - top - 8;
     var LH = 1.12;                       // room under each drawing for the name
-    var best = null;
-    for (var cols = 1; cols <= n; cols++) {
-      var rows = Math.ceil(n / cols);
-      var c = Math.min(aw / cols, ah / (rows * LH));
-      if (!best || c > best.c) best = { c: c, cols: cols, rows: rows };
+    function fit(k) {
+      var b = null;
+      for (var cols = 1; cols <= k; cols++) {
+        var rows = Math.ceil(k / cols);
+        var c = Math.min(aw / cols, ah / (rows * LH));
+        if (!b || c > b.c) b = { c: c, cols: cols, rows: rows };
+      }
+      return b;
     }
+    var best = fit(n);
     var gridCell = best.c;
-    cell = gridCell * (bumpMode() ? 0.8 : 0.96) * bgOpt('items');
+    cell = gridCell * 0.96 * bgOpt('items');
+    if (bumpMode()) {
+      // Client: default size is 40% smaller than before (the old 3-drawing size), and they
+      // only shrink when the free space (outside the middle stage) gets crowded.
+      var cap = 0.6 * fit(3).c * 0.8;
+      var B = bumpBounds(), free = (B.r - B.l) * (B.b - B.t);
+      B.obs.forEach(function (o) {
+        var w = Math.min(o.r, B.r) - Math.max(o.l, B.l), h = Math.min(o.b, B.b) - Math.max(o.t, B.t);
+        if (w > 0 && h > 0) free -= w * h;
+      });
+      var crowd = Math.sqrt(Math.max(1, free) * 0.42 / n) - 12;
+      cell = Math.max(40, Math.min(cap, crowd)) * bgOpt('items');
+    }
     // Center the packed block inside the area.
     var bw = best.cols * gridCell, bh = best.rows * gridCell * LH;
     var ox = left + (aw - bw) / 2, oy = top + (ah - bh) / 2;
@@ -860,6 +876,9 @@
       var r = el.getBoundingClientRect();
       if (r.width) obs.push({ l: r.left - 6, t: r.top - 6, r: r.right + 6, b: r.bottom + 6 });
     });
+    // Keep the middle clear: new drawings pop up, replay and get picked up by the falcon there.
+    var big = Math.min(H * 0.42, W * 0.32);
+    obs.push({ l: W / 2 - big / 2 - 24, t: H / 2 - big / 2 - 44, r: W / 2 + big / 2 + 24, b: H / 2 + big / 2 + 30 });
     return { l: left, t: 6, r: W - 6, b: H - 8, obs: obs };
   }
   function bodyR() { return cell * 0.5 + 6; }
@@ -934,7 +953,9 @@
           if (d >= R) return;
           if (d < 0.01) { dx = b.cx < (o.l + o.r) / 2 ? -1 : 1; dy = 0; d = 1; }
           var nx = dx / d, ny = dy / d;
-          b.cx = px + nx * R; b.cy = py + ny * R;
+          // Slide out (a few px per pass) instead of jumping, e.g. when the middle gets cleared.
+          var depth = Math.min(R - d, 3);
+          b.cx += nx * depth; b.cy += ny * depth;
           var vn = b.vx * nx + b.vy * ny;
           if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
         });
