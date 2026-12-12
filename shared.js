@@ -143,6 +143,8 @@ DW.THEMES = {
     logos: ['assets/qatar/wifaq.png', 'assets/qatar/emblem.png'],
     // Client asked for no map and no title text on the wall; drawings spread over the whole wall.
     noMap: true,
+    // Drawings float around and bump into each other instead of sitting in a grid.
+    bump: true,
     hideTitle: true,
     palette: ['#8a1538', '#5c0e25', '#ffffff', '#e9d8b4', '#c9a14a', '#d9822b', '#7a5a42', '#3e8e4f',
               '#1f5132', '#6ec3f0', '#1f6fb2', '#2bb3a8', '#f28cb8', '#8a5cd6', '#9aa3ad', '#23201c'],

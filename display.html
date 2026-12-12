@@ -279,7 +279,7 @@
       if (!best || c > best.c) best = { c: c, cols: cols, rows: rows };
     }
     var gridCell = best.c;
-    cell = gridCell * 0.96 * bgOpt('items');
+    cell = gridCell * (bumpMode() ? 0.8 : 0.96) * bgOpt('items');
     // Center the packed block inside the area.
     var bw = best.cols * gridCell, bh = best.rows * gridCell * LH;
     var ox = left + (aw - bw) / 2, oy = top + (ah - bh) / 2;
@@ -331,6 +331,16 @@
 
   function placeAt(it, s) {
     it.el.style.width = cell + 'px';
+    if (bumpMode()) {
+      // The drawing becomes a floating body. It glides to its spot first, then starts to drift.
+      if (!it.body) {
+        var a = Math.random() * 6.283;
+        it.body = { x: s.x, y: s.y, vx: Math.cos(a) * 14, vy: Math.sin(a) * 14, rot: s.rot };
+      }
+      it.body.hold = performance.now() + 1300; it.body.free = false;
+      it.el.style.transform = 'translate(' + it.body.x + 'px,' + it.body.y + 'px) rotate(' + it.body.rot + 'deg)';
+      return;
+    }
     it.el.style.transform = 'translate(' + s.x + 'px,' + s.y + 'px) rotate(' + s.rot + 'deg)';
   }
   function setXY(it, x, y, scale) {
@@ -391,6 +401,7 @@
     var s = freeSlot();
     if (!s) { var o = oldest(); if (o) { removeItem(o.row.id); s = freeSlot(); } }
     if (!s) return;
+    if (bumpMode()) { var sp = bestSpot(); s.x = sp.x; s.y = sp.y; }
     var it = { row: row, el: makeEl(row), slot: s };
     s.used = row.id; items.set(row.id, it);
     refreshCount();
@@ -817,6 +828,7 @@
     if (document.hidden) return;
     // Drawings were hidden or cleared: grow the rest back.
     if (!busy && !queue.length && items.size && wantCap(items.size) < capacity) { layout(); return; }
+    if (bumpMode()) return;            // floating drawings move on their own
     var list = Array.from(items.values()).filter(settled);
     if (!list.length) return;
     var n = Math.max(1, Math.min(4, Math.round(list.length * 0.2)));
@@ -835,6 +847,107 @@
     }
   }
   setInterval(shuffleTick, 5000);
+
+  // ---------------------------------------------------------------- bumping
+  // Qatar wall: each drawing is a round body that drifts slowly. Bodies never overlap:
+  // when two touch they bounce apart. More drawings = smaller cells, so they squeeze in.
+  function bumpMode() { return !!DW.theme(theme).bump; }
+  function bumpBounds() {
+    var left = document.querySelector('#overlays .rope') ? H * 0.09 : 8;
+    var obs = [];
+    [document.querySelector('.join'), document.querySelector('#overlays .logos')].forEach(function (el) {
+      if (!el) return;
+      var r = el.getBoundingClientRect();
+      if (r.width) obs.push({ l: r.left - 6, t: r.top - 6, r: r.right + 6, b: r.bottom + 6 });
+    });
+    return { l: left, t: 6, r: W - 6, b: H - 8, obs: obs };
+  }
+  function bodyR() { return cell * 0.5 + 6; }
+  function centerOf(b) { return { x: b.x + cell / 2, y: b.y + cell / 2 + 6 }; }
+  // Emptiest place on the wall for a new drawing.
+  function bestSpot() {
+    var B = bumpBounds(), R = bodyR(), best = null;
+    var others = []; items.forEach(function (it) { if (it.body) others.push(centerOf(it.body)); });
+    for (var k = 0; k < 80; k++) {
+      var x = B.l + R + Math.random() * Math.max(1, B.r - B.l - 2 * R);
+      var y = B.t + R + Math.random() * Math.max(1, B.b - B.t - 2 * R);
+      var score = Infinity;
+      others.forEach(function (o) { score = Math.min(score, Math.hypot(o.x - x, o.y - y)); });
+      B.obs.forEach(function (o) {
+        var px = Math.max(o.l, Math.min(x, o.r)), py = Math.max(o.t, Math.min(y, o.b));
+        score = Math.min(score, Math.hypot(px - x, py - y) * 2);
+      });
+      if (!best || score > best.score) best = { x: x, y: y, score: score };
+    }
+    return { x: best.x - cell / 2, y: best.y - cell / 2 - 6 };
+  }
+  var lastPhys = performance.now(), boundsCache = null, boundsAt = 0;
+  function physics(now) {
+    requestAnimationFrame(physics);
+    var dt = Math.min(0.05, (now - lastPhys) / 1000); lastPhys = now;
+    if (!bumpMode() || !items.size || dt <= 0) return;
+    if (!boundsCache || now - boundsAt > 1000) { boundsCache = bumpBounds(); boundsAt = now; }
+    var B = boundsCache, R = bodyR(), list = [];
+    items.forEach(function (it) {
+      var c = it.el.classList;
+      if (!it.body || c.contains('popping') || c.contains('carried') || c.contains('leaving')) return;
+      var b = it.body; b.held = now < b.hold; b.it = it;
+      var p = centerOf(b); b.cx = p.x; b.cy = p.y;
+      list.push(b);
+    });
+    // Drift: a slow wander with a steady speed.
+    list.forEach(function (b) {
+      if (b.held) return;
+      b.vx += (Math.random() - .5) * 40 * dt; b.vy += (Math.random() - .5) * 40 * dt;
+      var sp = Math.hypot(b.vx, b.vy) || 1, want = Math.max(8, Math.min(26, sp));
+      b.vx *= want / sp; b.vy *= want / sp;
+      b.cx += b.vx * dt; b.cy += b.vy * dt;
+    });
+    for (var pass = 0; pass < 4; pass++) {
+      // Bump into each other.
+      for (var i = 0; i < list.length; i++) for (var j = i + 1; j < list.length; j++) {
+        var a = list[i], c = list[j];
+        if (a.held && c.held) continue;
+        var dx = c.cx - a.cx, dy = c.cy - a.cy, d = Math.hypot(dx, dy) || 0.01, min = 2 * R;
+        if (d >= min) continue;
+        var nx = dx / d, ny = dy / d, push = min - d;
+        if (a.held) { c.cx += nx * push; c.cy += ny * push; }
+        else if (c.held) { a.cx -= nx * push; a.cy -= ny * push; }
+        else { a.cx -= nx * push / 2; a.cy -= ny * push / 2; c.cx += nx * push / 2; c.cy += ny * push / 2; }
+        // Bounce: swap the speed along the line between them (only if moving together).
+        var rel = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
+        if (rel < 0) {
+          if (!a.held) { a.vx += rel * nx; a.vy += rel * ny; }
+          if (!c.held) { c.vx -= rel * nx; c.vy -= rel * ny; }
+        }
+      }
+      // Walls, the QR card and the logos.
+      list.forEach(function (b) {
+        if (b.held) return;
+        if (b.cx - R < B.l) { b.cx = B.l + R; b.vx = Math.abs(b.vx); }
+        if (b.cx + R > B.r) { b.cx = B.r - R; b.vx = -Math.abs(b.vx); }
+        if (b.cy - R < B.t) { b.cy = B.t + R; b.vy = Math.abs(b.vy); }
+        if (b.cy + R > B.b) { b.cy = B.b - R; b.vy = -Math.abs(b.vy); }
+        B.obs.forEach(function (o) {
+          var px = Math.max(o.l, Math.min(b.cx, o.r)), py = Math.max(o.t, Math.min(b.cy, o.b));
+          var dx = b.cx - px, dy = b.cy - py, d = Math.hypot(dx, dy);
+          if (d >= R) return;
+          if (d < 0.01) { dx = b.cx < (o.l + o.r) / 2 ? -1 : 1; dy = 0; d = 1; }
+          var nx = dx / d, ny = dy / d;
+          b.cx = px + nx * R; b.cy = py + ny * R;
+          var vn = b.vx * nx + b.vy * ny;
+          if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
+        });
+      });
+    }
+    list.forEach(function (b) {
+      if (b.held) return;
+      b.x = b.cx - cell / 2; b.y = b.cy - cell / 2 - 6;
+      if (!b.free) { b.free = true; b.it.el.style.transition = 'width 1s ease, opacity .8s ease'; }
+      b.it.el.style.transform = 'translate(' + b.x.toFixed(1) + 'px,' + b.y.toFixed(1) + 'px) rotate(' + b.rot + 'deg)';
+    });
+  }
+  requestAnimationFrame(physics);
 
   // ---------------------------------------------------------------- idle replay
   // Every 20 seconds with no new drawings, one drawing on the wall comes to the middle
