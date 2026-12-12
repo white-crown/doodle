@@ -135,10 +135,15 @@ DW.THEMES = {
     title: 'Draw for Qatar',
     tagline: 'Scan the code, draw, and watch the falcon bring it to the map',
     // shapes: ['qatar', 'falcon', 'dhow', 'palm', 'dallah', 'heart', 'face'],
-    shapes: ['dallahcups', 'qmap', 'lamp', 'qface', 'camel', 'carpet', 'falcon', 'dhow', 'palm', 'heart'],
+    // shapes: ['dallahcups', 'qmap', 'lamp', 'qface', 'camel', 'carpet', 'falcon', 'dhow', 'palm', 'heart'],
+    shapes: ['dallahcups', 'qmap', 'lamp', 'qface', 'camel', 'carpet'],
     // Wall background: looping flag video plus the rope and emblem art (no calligraphy).
     video: 'assets/qatar/flag.mp4',
-    overlays: [{ src: 'assets/qatar/rope.png', cls: 'rope' }, { src: 'assets/qatar/emblem.png', cls: 'emblem' }],
+    overlays: [{ src: 'assets/qatar/rope.png', cls: 'rope' }],
+    logos: ['assets/qatar/wifaq.png', 'assets/qatar/emblem.png'],
+    // Client asked for no map and no title text on the wall; drawings spread over the whole wall.
+    noMap: true,
+    hideTitle: true,
     palette: ['#8a1538', '#5c0e25', '#ffffff', '#e9d8b4', '#c9a14a', '#d9822b', '#7a5a42', '#3e8e4f',
               '#1f5132', '#6ec3f0', '#1f6fb2', '#2bb3a8', '#f28cb8', '#8a5cd6', '#9aa3ad', '#23201c'],
     vars: { bg1: '#8a1538', bg2: '#33050f', accent: '#8a1538', accentInk: '#ffffff', soft: '#f1dbe2' },

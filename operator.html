@@ -193,7 +193,7 @@
     $('bgZoom').value = draft.zoom || 100; $('bgItems').value = draft.items || 100; $('bgMap').value = draft.map || 100;
     $('bgZoomV').textContent = $('bgZoom').value + '%'; $('bgItemsV').textContent = $('bgItems').value + '%'; $('bgMapV').textContent = $('bgMap').value + '%';
     $('zoomWrap').style.display = $('bgFit').value === 'custom' ? '' : 'none';
-    $('mapWrap').style.display = $('theme').value === 'qatar' ? '' : 'none';
+    $('mapWrap').style.display = $('theme').value === 'qatar' && !DW.theme('qatar').noMap ? '' : 'none';
   }
   $('bgFit').onchange = function () { draft.fit = $('bgFit').value; showSizes(); paintPreview(); };
   $('bgZoom').oninput = function () { draft.zoom = +$('bgZoom').value; showSizes(); paintPreview(); };

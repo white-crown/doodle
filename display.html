@@ -18,6 +18,9 @@
   #overlays img { position: absolute; display: block; }
   #overlays .rope { left: 0; top: 0; height: 100vh; width: auto; }
   #overlays .emblem { right: 3vh; top: 3vh; height: 22vh; width: auto; }
+  #overlays .logos { position: absolute; right: 2.5vh; top: 2.5vh; display: flex; align-items: center; gap: 2vh; }
+  #overlays .logos img { position: static; height: 15vh; width: auto; }
+  body.no-title .title { display: none; }
   /* The flag video is light, so text and the map turn maroon on it. */
   body.has-video { --text: #6e0f2c; --soft: #8a1538; }
   body.has-video .title h1 { text-shadow: 0 2px 12px rgba(255,255,255,.7); }
@@ -198,8 +201,14 @@
     }
     var html = '';
     (useVideo && t.overlays || []).forEach(function (o) { html += '<img class="' + o.cls + '" src="' + o.src + '" alt="">'; });
-    if (overlays.innerHTML !== html) overlays.innerHTML = html;
+    if (t.logos && t.logos.length) html += '<div class="logos">' + t.logos.map(function (src) { return '<img src="' + src + '" alt="">'; }).join('') + '</div>';
+    if (overlays.innerHTML !== html) {
+      overlays.innerHTML = html;
+      // The grid keeps clear of the logos, so lay out again once their size is known.
+      overlays.querySelectorAll('img').forEach(function (img) { img.onload = function () { if (!busy) layout(); }; });
+    }
     document.body.classList.toggle('has-video', !!useVideo);
+    document.body.classList.toggle('no-title', !!t.hideTitle);
   }
 
   // ---------------------------------------------------------------- layout
@@ -207,7 +216,7 @@
   function drawDecor() {
     var decor = document.getElementById('decor');
     decor.innerHTML = ''; mapPath = null; mapBox = null;
-    if (theme !== 'qatar') return;
+    if (theme !== 'qatar' || DW.theme(theme).noMap) return;
     var m = DW.QATAR_MAP;
     var mh = H * 0.97 * bgOpt('map'), mw = mh * m.w / m.h;
     if (mw > W * 0.62) { mw = W * 0.62; mh = mw * m.h / m.w; }
@@ -255,8 +264,13 @@
   function slotsInGrid(n) {
     n = Math.max(1, n);
     var qr = document.querySelector('.join').getBoundingClientRect();
-    var top = H * 0.13, left = 8;
-    var aw = Math.max(200, qr.left - 12 - left), ah = H - top - 8;
+    var top = H * 0.13, left = 8, right = qr.left;
+    // No title: use the full height. Keep clear of the rope on the left and the logos on the right.
+    if (document.body.classList.contains('no-title')) top = H * 0.03;
+    if (document.querySelector('#overlays .rope')) left = H * 0.09;
+    var logos = document.querySelector('#overlays .logos');
+    if (logos) right = Math.min(right, logos.getBoundingClientRect().left);
+    var aw = Math.max(200, right - 12 - left), ah = H - top - 8;
     var LH = 1.12;                       // room under each drawing for the name
     var best = null;
     for (var cols = 1; cols <= n; cols++) {
@@ -292,12 +306,12 @@
     W = innerWidth; H = innerHeight;
     drawDecor();
     capacity = wantCap(n === undefined ? items.size : n);
-    slots = theme === 'qatar' ? slotsInMap(capacity) : slotsInGrid(capacity);
+    slots = mapBox ? slotsInMap(capacity) : slotsInGrid(capacity);
     // Never drop drawings because the grid rounded down.
     var need = n === undefined ? items.size : Math.max(n, items.size);
     while (slots.length < Math.min(need, maxOnWall()) && capacity < maxOnWall() * 1.5) {
       capacity += 2;
-      slots = theme === 'qatar' ? slotsInMap(capacity) : slotsInGrid(capacity);
+      slots = mapBox ? slotsInMap(capacity) : slotsInGrid(capacity);
     }
     // Put existing drawings back, newest first.
     var list = Array.from(items.values()).sort(function (a, b) { return b.row.created_at < a.row.created_at ? -1 : 1; });
