@@ -12,6 +12,16 @@
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { background: radial-gradient(130% 90% at 50% 0%, var(--bg1) 0%, var(--bg2) 75%); color: var(--text); font-family: 'Fredoka', system-ui, sans-serif; cursor: none; transition: background .8s; }
   #fx { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+  /* Theme video background and art overlays (Qatar) */
+  #bgvideo { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; pointer-events: none; display: none; }
+  #overlays { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  #overlays img { position: absolute; display: block; }
+  #overlays .rope { left: 0; top: 0; height: 100vh; width: auto; }
+  #overlays .emblem { right: 3vh; top: 3vh; height: 22vh; width: auto; }
+  /* The flag video is light, so text and the map turn maroon on it. */
+  body.has-video { --text: #6e0f2c; --soft: #8a1538; }
+  body.has-video .title h1 { text-shadow: 0 2px 12px rgba(255,255,255,.7); }
+  body.has-video .join { background: #fff; }
   #decor { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
   #decor svg { position: absolute; overflow: visible; }
   #wall { position: fixed; inset: 0; z-index: 1; }
@@ -66,6 +76,8 @@
 </style>
 </head>
 <body data-theme="christmas">
+<video id="bgvideo" autoplay muted loop playsinline preload="auto"></video>
+<div id="overlays"></div>
 <canvas id="fx"></canvas>
 <div id="decor"></div>
 <div id="wall"></div>
@@ -164,9 +176,28 @@
     document.getElementById('title').textContent = params.get('title') || cfg.title || t.title;
     document.getElementById('tagline').textContent = params.get('tagline') || cfg.tagline || t.tagline;
     fx.setMode(theme);
-    var sz = JSON.stringify([bgOpt('items'), bgOpt('map')]);
+    applyMedia(t);
+    var sz = JSON.stringify([bgOpt('items'), bgOpt('map'), document.body.classList.contains('has-video')]);
     if (changed || !slots.length || sz !== lastSizes) layout();
     lastSizes = sz;
+  }
+
+  // Theme video + overlay art. A custom picture from the operator replaces them.
+  var bgvideo = document.getElementById('bgvideo'), overlays = document.getElementById('overlays');
+  function applyMedia(t) {
+    var useVideo = t.video && !DW.backgroundFor(cfg, theme).image;
+    if (useVideo) {
+      if (bgvideo.getAttribute('src') !== t.video) { bgvideo.src = t.video; }
+      bgvideo.style.display = 'block';
+      var p = bgvideo.play(); if (p && p.catch) p.catch(function () {});
+    } else {
+      if (bgvideo.getAttribute('src')) { bgvideo.pause(); bgvideo.removeAttribute('src'); bgvideo.load(); }
+      bgvideo.style.display = 'none';
+    }
+    var html = '';
+    (useVideo && t.overlays || []).forEach(function (o) { html += '<img class="' + o.cls + '" src="' + o.src + '" alt="">'; });
+    if (overlays.innerHTML !== html) overlays.innerHTML = html;
+    document.body.classList.toggle('has-video', !!useVideo);
   }
 
   // ---------------------------------------------------------------- layout
@@ -180,9 +211,10 @@
     if (mw > W * 0.62) { mw = W * 0.62; mh = mw * m.h / m.w; }
     var left = Math.max(W * 0.28, W * 0.54 - mw / 2), top = (H - mh) / 2 + H * 0.01;
     mapBox = { left: left, top: top, w: mw, h: mh, s: mh / m.h };
+    var onVideo = document.body.classList.contains('has-video');
     decor.innerHTML = '<svg style="left:' + left + 'px;top:' + top + 'px;width:' + mw + 'px;height:' + mh + 'px" viewBox="0 0 ' + m.w + ' ' + m.h + '">' +
       '<defs><linearGradient id="sand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6e7cc" stop-opacity=".22"/><stop offset="1" stop-color="#e2c48f" stop-opacity=".12"/></linearGradient></defs>' +
-      '<path d="' + m.d + '" fill="url(#sand)" stroke="rgba(255,255,255,.75)" stroke-width="' + (3 / mapBox.s) + '" stroke-linejoin="round"/></svg>';
+      '<path d="' + m.d + '" fill="' + (onVideo ? 'rgba(138,21,56,.08)' : 'url(#sand)') + '" stroke="' + (onVideo ? 'rgba(138,21,56,.7)' : 'rgba(255,255,255,.75)') + '" stroke-width="' + (3 / mapBox.s) + '" stroke-linejoin="round"/></svg>';
     mapPath = new Path2D();
     mapPath.addPath(new Path2D(m.d), new DOMMatrix([mapBox.s, 0, 0, mapBox.s, left, top]));
   }

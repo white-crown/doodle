@@ -10,5 +10,5 @@ Guests scan a QR code, pick a shape, color it on their phone and send it. It pop
 
 Backend is Supabase (table `doodle_drawings`, bucket `doodle-wall`). Setup SQL is in `supabase/schema.sql`.
 
-Themes: Christmas (snow), Qatar (map of Qatar, a falcon carries each drawing onto the map), New Year (each drawing launches as a firework), Birthday (confetti, balloons lift each drawing), Wedding (falling petals, heart sparkle).
+Themes: Christmas (snow), Qatar (flag video background with the rope and emblem art from `assets/qatar`, map of Qatar, a falcon carries each drawing onto the map; a custom picture from the operator replaces the video), New Year (each drawing launches as a firework), Birthday (confetti, balloons lift each drawing), Wedding (falling petals, heart sparkle).
 The operator's pick lives in `doodle_events`; the display switches live.
