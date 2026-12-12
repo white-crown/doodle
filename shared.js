@@ -206,6 +206,104 @@ DW.applyBackground = function (theme, bg) {
   }
 };
 
+// ---------------------------------------------------------------- drawing replay
+// The phone records every stroke and saves it inside the PNG (a text chunk), so the
+// wall can replay how the drawing was made. No extra table or file needed.
+DW.PAD_SIZE = 800; DW.PAD_MARGIN = 130;
+DW.shapePath2D = function (id) {
+  var p = new Path2D(), sc = (DW.PAD_SIZE - DW.PAD_MARGIN * 2) / 100;
+  p.addPath(new Path2D(DW.shape(id).d), new DOMMatrix([sc, 0, 0, sc, DW.PAD_MARGIN, DW.PAD_MARGIN]));
+  return p;
+};
+// Final look of a drawing: white halo around strokes, white shape, paint, dark outline.
+DW.composeDoodle = function (paint, shapePath, target) {
+  var S = DW.PAD_SIZE, oc = target.getContext('2d');
+  oc.clearRect(0, 0, S, S);
+  for (var a = 0; a < 16; a++) oc.drawImage(paint, Math.cos(a / 16 * 6.283) * 5, Math.sin(a / 16 * 6.283) * 5);
+  oc.globalCompositeOperation = 'source-in'; oc.fillStyle = 'rgba(255,255,255,.9)'; oc.fillRect(0, 0, S, S);
+  oc.globalCompositeOperation = 'source-over';
+  oc.fillStyle = '#ffffff'; oc.fill(shapePath);
+  oc.drawImage(paint, 0, 0);
+  oc.lineWidth = 7; oc.lineJoin = 'round'; oc.strokeStyle = '#23201c'; oc.stroke(shapePath);
+};
+// Apply one recorded action to the paint layer. Points up to n (all if undefined).
+DW.paintAction = function (pctx, act, shapePath, n) {
+  var S = DW.PAD_SIZE;
+  if (act.k === 'f') {
+    pctx.save(); pctx.clip(shapePath);
+    pctx.globalCompositeOperation = 'destination-over';
+    pctx.fillStyle = act.c; pctx.fillRect(0, 0, S, S);
+    pctx.restore(); return;
+  }
+  var p = act.p, end = Math.min(p.length / 2, n === undefined ? Infinity : n);
+  pctx.globalCompositeOperation = act.k === 'e' ? 'destination-out' : 'source-over';
+  pctx.strokeStyle = act.c || '#000'; pctx.lineWidth = act.w; pctx.lineCap = 'round'; pctx.lineJoin = 'round';
+  pctx.beginPath(); pctx.moveTo(p[0], p[1]);
+  if (end <= 1) pctx.lineTo(p[0] + 0.01, p[1]);
+  for (var i = 1; i < end; i++) pctx.lineTo(p[i * 2], p[i * 2 + 1]);
+  pctx.stroke();
+  pctx.globalCompositeOperation = 'source-over';
+};
+
+var CRC_TABLE = (function () {
+  var t = [];
+  for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(bytes) {
+  var c = 0xFFFFFFFF;
+  for (var i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function b64(bytes) { var s = ''; for (var i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+function unb64(str) { var s = atob(str), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+async function streamBytes(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+var CHUNK_KEY = 'doodle-strokes';
+
+// Put the recording into the PNG right after the header chunk.
+DW.embedStrokes = async function (pngBlob, data) {
+  try {
+    var json = new TextEncoder().encode(JSON.stringify(data)), text;
+    if (window.CompressionStream) text = 'z' + b64(await streamBytes(json, new CompressionStream('gzip')));
+    else text = 'j' + b64(json);
+    var png = new Uint8Array(await pngBlob.arrayBuffer());
+    if (png.length + text.length > 950000) return pngBlob;      // bucket limit is 1 MB
+    var body = new TextEncoder().encode(CHUNK_KEY + '\0' + text);
+    var chunk = new Uint8Array(12 + body.length), dv = new DataView(chunk.buffer);
+    dv.setUint32(0, body.length);
+    chunk.set([116, 69, 88, 116], 4);                             // "tEXt"
+    chunk.set(body, 8);
+    dv.setUint32(8 + body.length, crc32(chunk.subarray(4, 8 + body.length)));
+    var at = 8 + 25;                                              // signature + IHDR
+    var out = new Uint8Array(png.length + chunk.length);
+    out.set(png.subarray(0, at), 0); out.set(chunk, at); out.set(png.subarray(at), at + chunk.length);
+    return new Blob([out], { type: 'image/png' });
+  } catch (e) { console.error(e); return pngBlob; }
+};
+
+// Read the recording back from a PNG. Returns null for drawings made before this existed.
+DW.readStrokes = async function (url) {
+  try {
+    var png = new Uint8Array(await (await fetch(url)).arrayBuffer()), dv = new DataView(png.buffer), at = 8;
+    while (at + 8 <= png.length) {
+      var len = dv.getUint32(at), type = String.fromCharCode(png[at + 4], png[at + 5], png[at + 6], png[at + 7]);
+      if (type === 'IDAT' || type === 'IEND') return null;
+      if (type === 'tEXt') {
+        var body = new TextDecoder('latin1').decode(png.subarray(at + 8, at + 8 + len)), z = body.indexOf('\0');
+        if (body.slice(0, z) === CHUNK_KEY) {
+          var t = body.slice(z + 1), raw = unb64(t.slice(1));
+          if (t[0] === 'z') raw = await streamBytes(raw, new DecompressionStream('gzip'));
+          return JSON.parse(new TextDecoder().decode(raw));
+        }
+      }
+      at += 12 + len;
+    }
+  } catch (e) { console.error(e); }
+  return null;
+};
+
 DW.theme = function (name) { return DW.THEMES[name] || DW.THEMES.christmas; };
 DW.shape = function (id) { var s = SHAPES[id] || SHAPES.star; return { id: id, label: s.label, d: s.d }; };
 DW.shapesFor = function (theme) { return DW.theme(theme).shapes.map(DW.shape); };

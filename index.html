@@ -129,6 +129,7 @@
   var shape = null, shapePath = null;
   var color = COLORS[0], tool = 'brush', size = 8;
   var history = [], drawing = false, last = null, dirty = false;
+  var actions = [], cur = null;      // stroke recording for the replay on the wall
 
   function $(id) { return document.getElementById(id); }
   function show(step) {
@@ -185,7 +186,7 @@
     paint.width = SIZE;               // resets the canvas
     pctx = paint.getContext('2d');    // no clip: lines outside the shape are kept (signatures)
     pctx.lineCap = 'round'; pctx.lineJoin = 'round';
-    history = []; dirty = false;
+    history = []; dirty = false; actions = []; cur = null;
     $('err').textContent = '';
     render();
     show('step-draw');
@@ -205,12 +206,7 @@
   function exportCanvas() {
     var o = document.createElement('canvas'); o.width = o.height = SIZE;
     var oc = o.getContext('2d');
-    for (var a = 0; a < 16; a++) oc.drawImage(paint, Math.cos(a / 16 * 6.283) * 5, Math.sin(a / 16 * 6.283) * 5);
-    oc.globalCompositeOperation = 'source-in'; oc.fillStyle = 'rgba(255,255,255,.9)'; oc.fillRect(0, 0, SIZE, SIZE);
-    oc.globalCompositeOperation = 'source-over';
-    oc.fillStyle = '#ffffff'; oc.fill(shapePath);
-    oc.drawImage(paint, 0, 0);
-    oc.lineWidth = 7; oc.lineJoin = 'round'; oc.strokeStyle = '#23201c'; oc.stroke(shapePath);
+    DW.composeDoodle(paint, shapePath, o);
     // Trim empty space, keep it square so the wall layout stays the same.
     var d = oc.getImageData(0, 0, SIZE, SIZE).data, x0 = SIZE, y0 = SIZE, x1 = 0, y1 = 0;
     for (var y = 0; y < SIZE; y += 2) for (var x = 0; x < SIZE; x += 2) {
@@ -221,7 +217,7 @@
     var sx = Math.max(0, Math.min(SIZE - side, cx - side / 2)), sy = Math.max(0, Math.min(SIZE - side, cy - side / 2));
     var out = document.createElement('canvas'); out.width = out.height = 600;
     out.getContext('2d').drawImage(o, sx, sy, side, side, 0, 0, 600, 600);
-    return out;
+    return { canvas: out, crop: [Math.round(sx), Math.round(sy), Math.round(side)] };
   }
 
   function snapshot() {
@@ -251,25 +247,38 @@
       pctx.globalCompositeOperation = 'destination-over';
       pctx.fillStyle = color; pctx.fillRect(0, 0, SIZE, SIZE);
       pctx.restore();
+      actions.push({ k: 'f', c: color }); cur = null;
       render(); return;
     }
     try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+    cur = { k: tool === 'eraser' ? 'e' : 'b', c: color, w: tool === 'eraser' ? Math.max(size, 24) : size, p: [Math.round(p.x), Math.round(p.y)] };
+    actions.push(cur);
     drawing = true; last = p; stroke(p, p); render();
   });
   pad.addEventListener('pointermove', function (e) {
     if (!drawing) return;
     var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     if (!evs.length) evs = [e];
-    evs.forEach(function (ev) { var p = pos(ev); stroke(last, p); last = p; });
+    evs.forEach(function (ev) {
+      var p = pos(ev); stroke(last, p); last = p;
+      if (cur) {
+        var n = cur.p.length, x = Math.round(p.x), y = Math.round(p.y);
+        if (Math.abs(x - cur.p[n - 2]) + Math.abs(y - cur.p[n - 1]) >= 3) cur.p.push(x, y);
+      }
+    });
     render();
   });
-  function end() { drawing = false; last = null; }
+  function end() {
+    if (cur && last) { var n = cur.p.length, x = Math.round(last.x), y = Math.round(last.y); if (x !== cur.p[n - 2] || y !== cur.p[n - 1]) cur.p.push(x, y); }
+    drawing = false; last = null; cur = null;
+  }
   pad.addEventListener('pointerup', end);
   pad.addEventListener('pointercancel', end);
 
   $('undo').onclick = function () {
     if (!history.length) return;
     pctx.putImageData(history.pop(), 0, 0);
+    actions.pop();
     render();
   };
   $('name').oninput = function () { $('name').classList.remove('need'); };
@@ -283,7 +292,9 @@
     if (!$('name').value.trim()) { $('err').textContent = 'Please type your name'; $('name').classList.add('need'); $('name').focus(); return; }
     btn.disabled = true; btn.textContent = 'Sending...';
     try {
-      var blob = await new Promise(function (res) { exportCanvas().toBlob(res, 'image/png'); });
+      var ex = exportCanvas();
+      var blob = await new Promise(function (res) { ex.canvas.toBlob(res, 'image/png'); });
+      blob = await DW.embedStrokes(blob, { v: 1, shape: shape.id, crop: ex.crop, a: actions });
       var path = DW.EVENT + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 10) + '.png';
       var up = await db.storage.from(DW.BUCKET).upload(path, blob, { contentType: 'image/png' });
       if (up.error) throw up.error;

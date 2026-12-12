@@ -40,7 +40,7 @@
   .count { position: fixed; left: 2vh; bottom: 2vh; z-index: 5; color: var(--soft); font-size: 2vh; }
 
   .item { position: absolute; left: 0; top: 0; will-change: transform; transform-origin: 50% 0; transition: transform 1.1s cubic-bezier(.5,0,.2,1), opacity .8s ease; z-index: 1; }
-  .item .sway { animation: sway 5s ease-in-out infinite alternate; transform-origin: 50% 0; }
+  .item .sway { position: relative; animation: sway 5s ease-in-out infinite alternate; transform-origin: 50% 0; }
   .item img { display: block; width: 100%; height: auto; filter: drop-shadow(0 6px 10px rgba(0,0,0,.35)); }
   .item .who { text-align: center; font-size: 12px; color: var(--soft); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .item.popping, .item.carried { z-index: 10; }
@@ -49,6 +49,8 @@
   .item .banner { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); white-space: nowrap; background: var(--accent); color: var(--accent-ink); padding: 3px 10px; border-radius: 999px; font-size: 9px; font-weight: 600; opacity: 0; transition: opacity .3s; margin-bottom: 4px; }
   .item.popping .banner { opacity: 1; }
   .item.leaving { opacity: 0; }
+  .item canvas.replay { position: absolute; left: 0; top: 0; width: 100%; height: auto; aspect-ratio: 1; filter: drop-shadow(0 6px 10px rgba(0,0,0,.35)); }
+  .item.replaying img { visibility: hidden; }
   @keyframes sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
   @keyframes popin { 0% { transform: scale(0) rotate(-20deg); } 70% { transform: scale(1.12) rotate(4deg); } 100% { transform: scale(1) rotate(0); } }
   .pop-anim { animation: popin .7s cubic-bezier(.2,1.4,.4,1) both; }
@@ -378,7 +380,10 @@
     var it = { row: row, el: makeEl(row), slot: s };
     s.used = row.id; items.set(row.id, it);
     refreshCount();
+    var strokesP = DW.readStrokes(DW.imageUrl(row.image_path));
     await imgReady(it.el);
+    it.strokes = await strokesP;
+    if (it.strokes) startReplayCanvas(it);
 
     var hurry = queue.length > 2;
     var big = Math.min(H * 0.42, W * 0.32);
@@ -401,7 +406,7 @@
     el.style.transition = 'transform .7s cubic-bezier(.2,1.5,.4,1)';
     setXY(it, cx - cell / 2, cy, big / cell);
     if (theme === 'wedding') fx.heartBurst(cx, cy + big / 2, big);
-    await wait(hurry ? 1200 : 2400);
+    await holdBig(it, hurry, hurry ? 1200 : 2400);
 
     if (theme === 'qatar') {
       await falconCarry(it, s, cx, cy, big, hurry);
@@ -410,6 +415,70 @@
       el.classList.remove('popping');
       placeAt(it, s);
       await wait(700);
+    }
+  }
+
+  // ---------------------------------------------------------------- replay
+  // While the drawing is big in the middle, redraw it stroke by stroke the way the guest made it.
+  function startReplayCanvas(it) {
+    var cv = document.createElement('canvas'); cv.width = cv.height = 600; cv.className = 'replay';
+    it.el.querySelector('.sway').insertBefore(cv, it.el.querySelector('img'));
+    it.el.classList.add('replaying');
+    it.replayCv = cv;
+    try {
+      it.shapePath = DW.shapePath2D(it.strokes.shape);
+      drawReplayFrame(it, null, 0, 0);
+    } catch (e) { console.error(e); stopReplay(it); }
+  }
+  function stopReplay(it) {
+    if (it.replayCv) it.replayCv.remove();
+    it.replayCv = null; it.el.classList.remove('replaying');
+  }
+  function drawReplayFrame(it, base, ai, n) {
+    var S = DW.PAD_SIZE, frame = it.frameCv || (it.frameCv = document.createElement('canvas'));
+    var comp = it.compCv || (it.compCv = document.createElement('canvas'));
+    frame.width = frame.height = S; comp.width = comp.height = S;
+    var fctx = frame.getContext('2d');
+    if (base) fctx.drawImage(base, 0, 0);
+    var act = it.strokes.a[ai];
+    if (act && n > 0) DW.paintAction(fctx, act, it.shapePath, n);
+    DW.composeDoodle(frame, it.shapePath, comp);
+    var c = it.strokes.crop || [0, 0, S], vc = it.replayCv.getContext('2d');
+    vc.clearRect(0, 0, 600, 600);
+    vc.drawImage(comp, c[0], c[1], c[2], c[2], 0, 0, 600, 600);
+  }
+  function replay(it, hurry) {
+    return new Promise(function (res) {
+      var acts = it.strokes.a || [], S = DW.PAD_SIZE;
+      function weight(a) { return a.k === 'f' ? 12 : Math.max(1, (a.p || []).length / 2); }
+      var total = acts.reduce(function (t, a) { return t + weight(a); }, 0);
+      var dur = hurry ? 2000 : Math.max(2500, Math.min(9000, total * 14));
+      var base = document.createElement('canvas'); base.width = base.height = S;
+      var bctx = base.getContext('2d');
+      var done = 0, doneW = 0, t0 = performance.now();
+      (function frame(now) {
+        try {
+          var budget = Math.min(1, (now - t0) / dur) * total;
+          while (done < acts.length && doneW + weight(acts[done]) <= budget) {
+            DW.paintAction(bctx, acts[done], it.shapePath); doneW += weight(acts[done]); done++;
+          }
+          var a = acts[done], n = 0;
+          if (a && a.k !== 'f') n = Math.floor(budget - doneW);
+          drawReplayFrame(it, base, done, n);
+        } catch (e) { console.error(e); stopReplay(it); res(); return; }
+        if (done >= acts.length) { res(); return; }
+        requestAnimationFrame(frame);
+      })(t0);
+    });
+  }
+  // Keep the drawing big: replay it if it has a recording, else just wait.
+  async function holdBig(it, hurry, ms) {
+    if (it.strokes && it.replayCv) {
+      await replay(it, hurry);
+      await wait(hurry ? 600 : 1400);
+      stopReplay(it);
+    } else {
+      await wait(ms);
     }
   }
 
@@ -497,7 +566,7 @@
     var start = { x: cx + (Math.random() - .5) * W * 0.25, y: H + 30 };
     await animatePath([start, { x: cx + (Math.random() - .5) * W * 0.1, y: (H + cy) / 2 }, { x: cx, y: cy }], hurry ? 1400 : 2400,
       function (p) { setXY(it, p.x - cell / 2, p.y, k0); setBalloons(p, 1); }, easeOut);
-    await wait(hurry ? 900 : 1800);
+    await holdBig(it, hurry, hurry ? 900 : 1800);
     // Drift to the slot, shrinking to wall size.
     el.classList.remove('popping'); el.classList.add('carried');
     var target = { x: s.x + cell / 2, y: s.y }, k = 1;

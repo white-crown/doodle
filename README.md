@@ -12,3 +12,5 @@ Backend is Supabase (table `doodle_drawings`, bucket `doodle-wall`). Setup SQL i
 
 Themes: Christmas (snow), Qatar (flag video background with the rope and emblem art from `assets/qatar`, map of Qatar, a falcon carries each drawing onto the map; a custom picture from the operator replaces the video), New Year (each drawing launches as a firework), Birthday (confetti, balloons lift each drawing), Wedding (falling petals, heart sparkle).
 The operator's pick lives in `doodle_events`; the display switches live.
+
+Drawing replay: the phone records every stroke, fill and undo and saves the recording inside the PNG (a `doodle-strokes` text chunk). When a new drawing arrives, the wall redraws it stroke by stroke while it is big in the middle, then sends it to its spot. Drawings made before this have no recording and just pop in like before.
