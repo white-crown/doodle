@@ -822,6 +822,43 @@
   }
   setInterval(shuffleTick, 5000);
 
+  // ---------------------------------------------------------------- idle replay
+  // Every 20 seconds with no new drawings, one drawing on the wall comes to the middle
+  // and is redrawn stroke by stroke, then goes back to its spot.
+  var IDLE_REPLAY_MS = 20000, lastReplayId = null;
+  async function idleReplay() {
+    if (document.hidden || busy || queue.length || !items.size) return;
+    var list = Array.from(items.values()).filter(settled);
+    // Try a few at random; older drawings have no recording.
+    list.sort(function () { return Math.random() - .5; });
+    if (list.length > 1) list.sort(function (a, b) { return (a.row.id === lastReplayId) - (b.row.id === lastReplayId); });
+    var it = null;
+    for (var i = 0; i < list.length && i < 8; i++) {
+      var c = list[i];
+      if (c.strokes === undefined) c.strokes = await DW.readStrokes(DW.imageUrl(c.row.image_path));
+      if (c.strokes && items.get(c.row.id) === c && settled(c)) { it = c; break; }
+    }
+    if (!it || busy || queue.length) return;
+    busy = true; lastReplayId = it.row.id;
+    try {
+      var big = Math.min(H * 0.42, W * 0.32), el = it.el;
+      var cx = theme === 'qatar' && mapBox ? mapBox.left + mapBox.w / 2 : W / 2, cy = H / 2 - big / 2;
+      el.classList.add('popping');
+      el.style.transition = 'transform .9s cubic-bezier(.45,0,.2,1)';
+      setXY(it, cx - cell / 2, cy, big / cell);
+      await wait(900);
+      startReplayCanvas(it);
+      await holdBig(it, false, 0);
+      el.style.transition = 'transform 1s cubic-bezier(.45,0,.2,1)';
+      el.classList.remove('popping');
+      if (it.slot && items.get(it.row.id) === it) placeAt(it, it.slot);
+      await wait(1000);
+      el.style.transition = '';
+    } catch (e) { console.error(e); stopReplay(it); }
+    finally { busy = false; pump(); }
+  }
+  setInterval(idleReplay, IDLE_REPLAY_MS);
+
   // ---------------------------------------------------------------- full screen
   // Button, double-click or the F key. Button and mouse hide after 3 s of no movement.
   var fsBtn = document.getElementById('fs'), idleT = null;
